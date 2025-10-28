@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8" />
+  <title>시트 변경 감지 뷰어</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <style>
+    html, body {
+      margin:0; padding:0; height:100%; overflow:hidden;
+      background:#000;
+    }
+    #wrap {
+      position:fixed; inset:0;
+    }
+    iframe {
+      width:100%; height:100%; border:0;
+      background:#111;
+    }
+    #status {
+      position:fixed; right:8px; bottom:8px; 
+      font:12px/1.4 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial;
+      color:#bbb; background:rgba(0,0,0,.45); padding:6px 8px; border-radius:6px;
+    }
+  </style>
+</head>
+<body>
+  <div id="wrap">
+    <iframe id="viewer" src="https://docs.google.com/spreadsheets/d/1ELGd0SQnMaR3M5L1tcmrA3iQi37eiWuxXEs4l7qnS-0/preview#gid=0" allowfullscreen></iframe>
+  </div>
+  <div id="status">대기 중…</div>
+
+  <script>
+    // ===== 설정값 =====
+    const SHEET_ID = "1ELGd0SQnMaR3M5L1tcmrA3iQi37eiWuxXEs4l7qnS-0";
+    const GID = "0";         // 다른 탭이면 gid 값을 바꿔주세요.
+    const POLL_MS = 2000;        // 변경 감지 주기(밀리초). 필요 시 1000 등으로 조정.
+    const FALLBACK_REFRESH_MS = 5000; // 폴백: 실패 시 주기적 전체 새로고침 간격
+
+    // ===== 내부 상태 =====
+    let lastSig = null;
+    let fails = 0;
+    let fallbackTimer = null;
+    const statusEl = document.getElementById('status');
+    const iframe = document.getElementById('viewer');
+
+    function setStatus(msg) {
+      statusEl.textContent = msg;
+    }
+
+    async function checkForChange() {
+      // gviz endpoint: 문서 내용을 JSON으로 내려줌(동일 탭 기준).
+      // 캐시 방지용 파라미터 추가
+      const url = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/gviz/tq?gid=${GID}&tqx=out:json&rand=${Date.now()}`;
+      try {
+        const res = await fetch(url, { cache: 'no-store', mode: 'cors' });
+        const text = await res.text();
+
+        // 간단한 시그니처(길이 기반) 비교. 필요 시 해시 사용 가능.
+        const sig = text.length;
+        if (lastSig === null) {
+          lastSig = sig;
+          setStatus('초기 동기화 완료');
+        } else if (sig !== lastSig) {
+          setStatus('변경 감지 → 새로고침');
+          lastSig = sig;
+          // iframe 만 새로고침
+          const current = iframe.src;
+          iframe.src = current.split('#')[0] + `#gid=${GID}&t=${Date.now()}`;
+        } else {
+          setStatus('변경 없음');
+        }
+        fails = 0;
+      } catch (e) {
+        // CORS/권한 문제 또는 네트워크 오류가 날 수 있음
+        fails++;
+        setStatus('감지 실패 ×' + fails + ' (권한/CORS/네트워크)');
+        if (fails >= 3 && !fallbackTimer) {
+          // 폴백: 일정 간격으로 전체 새로고침
+          setStatus('폴백 모드: 주기적 새로고침');
+          fallbackTimer = setInterval(() => {
+            const current = iframe.src;
+            iframe.src = current.split('#')[0] + `#gid=${GID}&t=${Date.now()}`;
+          }, FALLBACK_REFRESH_MS);
+        }
+      }
+    }
+
+    // 주기적으로 변경 감지
+    setInterval(checkForChange, POLL_MS);
+    // 초기 1회 즉시 실행
+    checkForChange();
+  </script>
+</body>
+</html>
